@@ -38,4 +38,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=['app.ico'],
+    # 嵌入 requestedExecutionLevel=requireAdministrator 的清单：
+    # 双击就直接弹 UAC，不用先看界面上那条黄色提示再去点「以管理员身份重启」
+    uac_admin=True,
 )

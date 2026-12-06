@@ -7,6 +7,31 @@ rem  A bare "pythonw" on PATH is NOT trusted: some Python builds
 rem  ship without tkinter, and the app would die silently.
 rem ============================================================
 
+rem ---------- elevate ----------
+rem  Double-click lands here WITHOUT admin, and the GUI would then open
+rem  with half its modules greyed out behind a banner. So re-launch the
+rem  launcher itself elevated: UAC appears immediately, and pythonw is
+rem  started from an elevated parent, inheriting the rights.
+rem  The "--elevated" argument is a guard: if the check below is ever
+rem  wrong on some machine, the elevated copy must not elevate again.
+if /i "%~1"=="--elevated" goto :ready
+net session >nul 2>&1
+if not errorlevel 1 goto :ready
+
+echo Requesting administrator rights...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Start-Process -FilePath '%~f0' -ArgumentList '--elevated' -Verb RunAs -ErrorAction Stop } catch { exit 2 }"
+if errorlevel 2 (
+    echo.
+    echo [INFO] Elevation was cancelled.
+    echo        Administrator rights are needed to clean Program Files
+    echo        and the Windows folder. Nothing has been changed.
+    echo.
+    pause
+)
+exit /b 0
+
+:ready
+
 set "DIR=%~dp0"
 set "SCRIPT=%DIR%CleanCDrive.pyw"
 set "PYW="
