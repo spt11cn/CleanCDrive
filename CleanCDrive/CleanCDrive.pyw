@@ -349,21 +349,47 @@ class CleanApp(tk.Tk):
     def _build_banner(self):
         self.banner = tk.Frame(self, bg="#FFFAF0", highlightthickness=1,
                                highlightbackground="#FEEBC8")
-        if core.is_admin():
-            return self.banner  # 空白，grid 会占 0 高度
+        self.lbl_banner = None
+        self._refresh_banner()
+        return self.banner
 
-        inner = tk.Frame(self.banner, bg="#FFFAF0")
+    def _refresh_banner(self):
+        """顶部提示条：按优先级显示「未提权」或「系统有待重启的更新」。
+
+        pending_reboot 只读几个注册表键，毫秒级返回，所以启动、扫描完成后
+        都可以直接调用，不需要另建线程。
+        """
+        for w in self.banner.winfo_children():
+            w.destroy()
+        self.lbl_banner = None
+        admin = core.is_admin()
+        reasons = core.pending_reboot()
+        if not admin:
+            text = "当前不是管理员权限：小米管家 / Edge / WebView2 / 夸克 / WinSxS / 更新缓存 无法执行"
+            icon, fg, bg, border = "⚠", "#8A5A12", "#FFFAF0", "#FEEBC8"
+            with_btn = True
+        elif reasons:
+            text = ("系统有待重启完成的更新（%s）：请先重启电脑，"
+                    "否则 WinSxS 组件清理会被系统拒绝（0x800f0806）" % "；".join(reasons))
+            icon, fg, bg, border = "↻", "#7A4E00", "#FFF8E6", "#F6C86A"
+            with_btn = False
+        else:
+            # 无提示时把边框收掉，不占高度
+            self.banner.configure(bg=BG, highlightthickness=0)
+            return
+        self.banner.configure(bg=bg, highlightthickness=1, highlightbackground=border)
+        inner = tk.Frame(self.banner, bg=bg)
         inner.pack(fill="x", padx=self.px(12), pady=self.px(9))
-        tk.Label(inner, text="⚠", font=("Microsoft YaHei UI", 11), bg="#FFFAF0",
+        tk.Label(inner, text=icon, font=("Microsoft YaHei UI", 11), bg=bg,
                  fg=ORANGE).pack(side="left")
         # 窗口较窄时这段文字会换行，用 wraplength 兜住，避免被右侧按钮压掉
-        self.lbl_banner = tk.Label(inner,
-                 text="当前不是管理员权限：小米管家 / Edge / WebView2 / 夸克 / WinSxS / 更新缓存 无法执行",
-                 font=F_BODY, bg="#FFFAF0", fg="#8A5A12", justify="left", anchor="w")
+        self.lbl_banner = tk.Label(inner, text=text, font=F_BODY, bg=bg, fg=fg,
+                                   justify="left", anchor="w", wraplength=self.px(760))
         self.lbl_banner.pack(side="left", padx=(self.px(8), self.px(8)), fill="x", expand=True)
-        ttk.Button(inner, text="以管理员身份重启", style="Link.TButton",
-                   command=self.relaunch_as_admin).pack(side="right")
-        return self.banner
+        if with_btn:
+            ttk.Button(inner, text="以管理员身份重启", style="Link.TButton",
+                       command=self.relaunch_as_admin).pack(side="right")
+        self.after_idle(self._relayout)
 
     def _build_toolbar(self):
         f = tk.Frame(self, bg=BG)
@@ -707,11 +733,22 @@ class CleanApp(tk.Tk):
         r = self.rows.get(m.key)
         if not r:
             return
-        r["size"].configure(text=core.fmt_size(m.total) if m.total else "无需清理",
-                            fg=GREEN if m.total else DIM)
         need_admin = m.needs_admin and not core.is_admin()
+        blocked = bool(m.blocked) and not need_admin
+        if blocked:
+            r["size"].configure(text="需重启", fg=ORANGE)
+        else:
+            r["size"].configure(text=core.fmt_size(m.total) if m.total else "无需清理",
+                                fg=GREEN if m.total else DIM)
         if need_admin:
             r["tag"].configure(text="需管理员", fg=ORANGE)
+            r["cb"].set_enabled(False)
+            r["cb"].set(False)
+            r["name"].configure(fg="#8A94A6")
+            r["row"].configure(highlightbackground="#EDF1F5")
+        elif blocked:
+            # 扫描阶段已判定本次不能执行（例如系统有挂起的更新，DISM 会报 0x800f0806）
+            r["tag"].configure(text="", fg=DIM)
             r["cb"].set_enabled(False)
             r["cb"].set(False)
             r["name"].configure(fg="#8A94A6")
@@ -753,6 +790,8 @@ class CleanApp(tk.Tk):
             lines.append("注意：相关程序正在运行时，被占用的文件会自动跳过，不会强杀进程。")
         if any(m.key == "dism" for m in mods):
             lines.append("注意：DISM 步骤耗时 10~30 分钟，中途界面看似无响应属于正常。")
+            if core.pending_reboot():
+                lines.append("注意：系统有待重启完成的更新，WinSxS 清理会被跳过，建议先重启。")
         lines.append("")
         lines.append("确认开始清理？")
 
@@ -817,7 +856,12 @@ class CleanApp(tk.Tk):
         self._update_estimate()
         total, free = core.disk_usage()
         self._refresh_disk()
+        self._refresh_banner()
         self.log("扫描完成，C 盘剩余 %s" % core.fmt_size(free), "ok")
+        reasons = core.pending_reboot()
+        if reasons:
+            self.log("  系统有待重启完成的更新：%s" % "；".join(reasons), "warn")
+            self.log("  请先重启电脑，WinSxS 组件清理要等重启后才能运行", "warn")
         health = core.edge_health()
         if health:
             bad = [h for h in health if not h[2]]

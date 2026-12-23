@@ -145,6 +145,7 @@ python -m PyInstaller --noconfirm --clean CleanCDrive.spec
 
 - **未做系统还原点自动创建**。动手前建议自行创建还原点。
 - **WinSxS 清理默认不启用 ResetBase**。启用后能多回收 1~2 GB，但会失去卸载已安装更新的能力。
+- **系统有待重启的更新时会自动跳过 WinSxS 清理**。注册表里存在 CBS `RebootPending` / `SessionsPending` / `PackagesPending` 或 Windows 更新 `RebootRequired` 时，DISM 会返回 `0x800f0806`（由于存在挂起的操作，无法完成该操作）。程序在扫描时就把该项标成「需重启」并禁用勾选，顶部同时显示提示条，清理阶段也不会调用 DISM；重启电脑后再重新扫描即可。
 - **依赖目录结构的假设**。Edge / 夸克 / WPS / 小米组件的内部布局可能随版本变化，判定逻辑基于当前观测到的结构；遇到未匹配的结构会保守跳过而不是报错删除。
 - **小米模块按 `Program Files (x86)\Timi Personal Computing`、`Program Files\MI` 的现有布局编写**，其它品牌或改版后的目录布局需要自行调整。
 - **页面文件不在处理范围内**。`pagefile.sys` 由系统自动管理，它的涨落会让可用空间来回波动，这不是清理没生效。

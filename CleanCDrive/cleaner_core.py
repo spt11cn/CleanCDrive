@@ -55,6 +55,40 @@ def is_admin() -> bool:
         return False
 
 
+# ---- 挂起的操作（待重启） ----------------------------------------------
+# DISM /StartComponentCleanup 在存在挂起操作时会被 CBS 直接拒绝并返回
+# 0x800f0806（"由于存在挂起的操作，无法完成该操作"）。这些标志只读注册表，
+# 毫秒级返回，所以扫描、清理前和界面启动时都可以放心调用。
+
+_REBOOT_KEYS = [
+    (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",
+     "组件服务有已安装、等重启生效的更新"),
+    (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\SessionsPending",
+     "有未结束的组件服务会话"),
+    (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\PackagesPending",
+     "有待完成的组件包安装"),
+    (r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired",
+     "Windows 更新等待重启才能完成"),
+]
+
+
+def pending_reboot() -> List[str]:
+    """返回「挂起的操作」原因列表（中文描述）；空列表表示没有。
+
+    检测的是组件服务（CBS）与 Windows 更新留下的待重启标志。
+    返回非空说明系统要求重启才能继续装/改组件，此时 DISM 清理必然失败。
+    """
+    reasons = []
+    for path, desc in _REBOOT_KEYS:
+        try:
+            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path)
+            key.Close()
+        except OSError:
+            continue
+        reasons.append(desc)
+    return reasons
+
+
 def disk_usage(path: str = "C:\\"):
     """返回 (总容量, 剩余) 字节"""
     free = ctypes.c_ulonglong(0)
@@ -924,6 +958,17 @@ def scan_dism(log: PROGRESS = None) -> Module:
     win_sxs = os.path.join(WIN_DIR, "WinSxS")
     # 不递归统计 WinSxS：里面是几十万个硬链接，遍历会让整个扫描卡住好几分钟，
     # 而这个数字对「能回收多少」毫无参考意义（回收量体现在磁盘剩余空间上）。
+    # 系统有挂起的更新时 DISM 会被 CBS 拒绝（0x800f0806），提前拦下并给出人话提示。
+    reasons = pending_reboot()
+    if reasons:
+        msg = ("系统有待重启完成的更新（%s），请先重启电脑再运行；"
+               "否则 DISM 会报 0x800f0806 并直接失败" % "；".join(reasons))
+        m.add("系统存在挂起的操作（需先重启）", "", 0, "note", msg)
+        m.note = msg
+        m.blocked = msg
+        if log:
+            log("  系统有待重启完成的更新，WinSxS 清理已暂停：" + "；".join(reasons))
+        return m
     m.add("WinSxS 组件库（不统计目录大小）", win_sxs, 0, "note",
           "硬链接居多，遍历极慢且不反映回收量；实际效果看磁盘剩余空间的变化")
     m.total = 3 * 1024 ** 3
@@ -990,6 +1035,11 @@ def _clean_update(path: str, log: PROGRESS) -> int:
 
 
 def _clean_dism(path: str, log: PROGRESS, reset_base: bool = False) -> int:
+    reasons = pending_reboot()
+    if reasons:
+        log("    系统有待重启完成的更新（%s）" % "；".join(reasons))
+        log("    请先重启电脑后再运行 WinSxS 清理；本次已跳过 DISM，未做任何修改")
+        return 0
     free_before = disk_usage()[1]
     cmd = [os.path.join(WIN_DIR, "System32", "Dism.exe"), "/Online", "/Cleanup-Image",
            "/StartComponentCleanup"]
@@ -1020,7 +1070,12 @@ def _clean_dism(path: str, log: PROGRESS, reset_base: bool = False) -> int:
     freed = disk_usage()[1] - free_before
     if freed < 0:
         freed = 0
-    log("    DISM 结束，代码 %s" % proc.returncode)
+    if proc.returncode in (0x800F0806, -0x7FF0F7FA):
+        # 0x800F0806 = CBS 以"存在挂起的操作"拒绝；多半是刚装完更新没重启
+        log("    DISM 被系统拒绝：存在挂起的操作（0x800f0806）")
+        log("    请重启电脑后再试；这不是权限或磁盘问题")
+    else:
+        log("    DISM 结束，代码 %s" % proc.returncode)
     return freed
 
 
