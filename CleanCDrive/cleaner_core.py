@@ -958,17 +958,17 @@ def scan_dism(log: PROGRESS = None) -> Module:
     win_sxs = os.path.join(WIN_DIR, "WinSxS")
     # 不递归统计 WinSxS：里面是几十万个硬链接，遍历会让整个扫描卡住好几分钟，
     # 而这个数字对「能回收多少」毫无参考意义（回收量体现在磁盘剩余空间上）。
-    # 系统有挂起的更新时 DISM 会被 CBS 拒绝（0x800f0806），提前拦下并给出人话提示。
+    # 系统有挂起的更新时 DISM 会被 CBS 拒绝（0x800f0806）。
+    # 注意：只提示、不拦死。SessionsPending 等键的残留常年在，重启也清不掉，
+    # 如果据此直接 blocked 会让 DISM 在这台机器上永远不可用。
+    # 被拒时 DISM 3 秒内返回 0x800f0806，代价很小，所以让用户自己决定要不要试。
     reasons = pending_reboot()
     if reasons:
-        msg = ("系统有待重启完成的更新（%s），请先重启电脑再运行；"
-               "否则 DISM 会报 0x800f0806 并直接失败" % "；".join(reasons))
-        m.add("系统存在挂起的操作（需先重启）", "", 0, "note", msg)
-        m.note = msg
-        m.blocked = msg
+        msg = ("检测到系统挂起标记（%s）。其他模块不受影响；WinSxS 清理仍可尝试，"
+               "若被系统拒绝（0x800f0806）再重启电脑" % "；".join(reasons))
+        m.add("系统存在挂起的操作（建议先重启）", "", 0, "note", msg)
         if log:
-            log("  系统有待重启完成的更新，WinSxS 清理已暂停：" + "；".join(reasons))
-        return m
+            log("  检测到系统挂起标记（不拦截，被拒时再重启）：" + "；".join(reasons))
     m.add("WinSxS 组件库（不统计目录大小）", win_sxs, 0, "note",
           "硬链接居多，遍历极慢且不反映回收量；实际效果看磁盘剩余空间的变化")
     m.total = 3 * 1024 ** 3
@@ -1037,9 +1037,9 @@ def _clean_update(path: str, log: PROGRESS) -> int:
 def _clean_dism(path: str, log: PROGRESS, reset_base: bool = False) -> int:
     reasons = pending_reboot()
     if reasons:
-        log("    系统有待重启完成的更新（%s）" % "；".join(reasons))
-        log("    请先重启电脑后再运行 WinSxS 清理；本次已跳过 DISM，未做任何修改")
-        return 0
+        # 不跳过：残留的挂起标记常年在，跳过就永远跑不了 DISM。
+        # 真被 CBS 拒绝时下面的返回码分支会给出 0x800f0806 的人话提示。
+        log("    提示：检测到系统挂起标记（%s），仍会尝试；被拒绝会很快返回" % "；".join(reasons))
     free_before = disk_usage()[1]
     cmd = [os.path.join(WIN_DIR, "System32", "Dism.exe"), "/Online", "/Cleanup-Image",
            "/StartComponentCleanup"]

@@ -369,8 +369,8 @@ class CleanApp(tk.Tk):
             icon, fg, bg, border = "⚠", "#8A5A12", "#FFFAF0", "#FEEBC8"
             with_btn = True
         elif reasons:
-            text = ("系统有待重启完成的更新（%s）：请先重启电脑，"
-                    "否则 WinSxS 组件清理会被系统拒绝（0x800f0806）" % "；".join(reasons))
+            text = ("系统有挂起标记（%s）：WinSxS 组件清理可能被系统拒绝（0x800f0806），"
+                    "建议先重启；其他项目不受影响" % "；".join(reasons))
             icon, fg, bg, border = "↻", "#7A4E00", "#FFF8E6", "#F6C86A"
             with_btn = False
         else:
@@ -791,7 +791,7 @@ class CleanApp(tk.Tk):
         if any(m.key == "dism" for m in mods):
             lines.append("注意：DISM 步骤耗时 10~30 分钟，中途界面看似无响应属于正常。")
             if core.pending_reboot():
-                lines.append("注意：系统有待重启完成的更新，WinSxS 清理会被跳过，建议先重启。")
+                lines.append("注意：系统有挂起标记，WinSxS 清理可能被系统拒绝（0x800f0806）；仍会尝试，建议先重启。")
         lines.append("")
         lines.append("确认开始清理？")
 
@@ -860,8 +860,8 @@ class CleanApp(tk.Tk):
         self.log("扫描完成，C 盘剩余 %s" % core.fmt_size(free), "ok")
         reasons = core.pending_reboot()
         if reasons:
-            self.log("  系统有待重启完成的更新：%s" % "；".join(reasons), "warn")
-            self.log("  请先重启电脑，WinSxS 组件清理要等重启后才能运行", "warn")
+            self.log("  系统有挂起标记：%s" % "；".join(reasons), "warn")
+            self.log("  WinSxS 清理仍可尝试，若被系统拒绝（0x800f0806）再重启电脑", "warn")
         health = core.edge_health()
         if health:
             bad = [h for h in health if not h[2]]
